@@ -89,6 +89,7 @@ let sortKey = "added", sortDir = 1;   // ordinamento: added (ordine di aggiunta/
 let loaded = false;   // diventa true alla prima risposta di Firestore
 let logs = [], logUnsub = null;   // registro modifiche (solo admin)
 let collections = [], curCols = [];   // collezioni: [{key,name}] e chiavi delle collezioni "attuali" (config/collections)
+let selectMode = false;   // modalità selezione (solo admin, lista principale)
 let selArch = new Set(), selCol = new Set(), openCols = new Set(), leaveShown = false;
  
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),3000)}
@@ -140,6 +141,10 @@ function showCell(sp,v){
 }
 // "Ordina per": data di aggiunta = campo order (aggiunta con ＋ Spiritello oppure riga del file di import); rarità = ordine di RARITIES
 // (senza rarità sempre in fondo); alfabetico. Cambia solo la visualizzazione, non i dati.
+// Spiritelli della lista attuale effettivamente mostrati (rispettano il filtro)
+function visibleIds(){
+  return sortedSprites().filter(inList).filter(sp => !(user && filter!=="all" && !variants.filter(v=>(sp.variants||[]).includes(v.key) && !v.arch).filter(v=>showCell(sp,v)).length)).map(sp=>sp.id);
+}
 function sortedSprites(){
   const ri = s => { const k = rarityKey(s.rarity); return k ? Object.keys(RARITIES).indexOf(k) : -1; };
   const byOrder = (a,b) => (a.order??1e9)-(b.order??1e9) || a.name.localeCompare(b.name);
@@ -166,7 +171,8 @@ function render(){
   tb += `<span class="sortbox pill"><span>Ordina per</span><select id="srt"><option value="added">Data</option><option value="rarity">Rarità</option><option value="alpha">Alfabetico</option></select><button class="ghost sdir${sortDir===1?" on":""}" data-act="sortAsc" title="Ordine crescente">▲</button><button class="ghost sdir${sortDir===-1?" on":""}" data-act="sortDesc" title="Ordine decrescente">▼</button></span>`;
   if(user) tb += `<span class="pill counter" title="Varianti possedute o incoronate / totale delle varianti disponibili di tutti gli spiritelli (tra parentesi: quante sono incoronate)">Posseduti: <b>${cnt.owned}</b> / ${cnt.total} (👑 ${cnt.crown})</span>
     <button data-act="friends">👥 Amici</button><button data-act="pdf">📄 PDF</button><button data-act="backup">💾 Backup</button>`;
-  if(isAdmin) tb += `<button data-act="newSprite">＋ Spiritello</button><button data-act="variants">🎨 Varianti</button><button data-act="import">⬆ Importa</button><button data-act="export">⬇ Esporta</button><button data-act="archSel">📦 Archivia selezionati</button><button data-act="log">📜 Log</button>`;
+  if(isAdmin) tb += `<button data-act="newSprite">＋ Spiritello</button><button data-act="variants">🎨 Varianti</button><button data-act="import">⬆ Importa</button><button data-act="export">⬇ Esporta</button><button data-act="selMode">☑ Seleziona</button><button data-act="log">📜 Log</button>`;
+  if(isAdmin && selectMode) tb += `<div class="selbar"><span class="selcount">${selArch.size} selezionati</span><button class="sel" data-act="selAll">Seleziona tutti</button><button class="sel" data-act="selArch">📦 Archivia selezionati</button><button class="sel" data-act="selDates">🗓 Modifica data rilascio/partenza</button><button class="sel" data-act="selNone">Deseleziona tutti</button><button class="sel" data-act="selStop">Smetti di selezionare</button></div>`;
   $("#toolbar").innerHTML = tb; if($("#flt")) $("#flt").value = filter; $("#srt").value = sortKey;
   const vmap = Object.fromEntries(variants.map(v=>[v.key,v]));
   const list = sortedSprites().filter(inList).map(sp => {
@@ -183,9 +189,9 @@ function render(){
         <div class="fr${L?" rel":""}">${L?"🗓 "+esc(relText(L.date)):who}</div></div>`;
     }).join("");
     return `<article class="sprite${allLocked?" dim":""}"><div class="bar">
-      ${(rc=>sp.avatar?`<img class="av" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`)(rarityColor(sp.rarity))}
-      <h2>${isAdmin?`<input type="checkbox" class="asel" data-s="${esc(sp.id)}"${selArch.has(sp.id)?" checked":""}>`:""}${esc(sp.name)}${leaving(sp)?` <small class="leave">⏳ parte il ${esc(fmtDate(sp.until))} alle 15:00</small>`:""}${spLocked(sp)?` <small>🔒 ${esc(sp.rel?"rilascio "+fmtDate(sp.rel):"rilascio da definire")}</small>`:""}</h2>
-      ${isAdmin?`<button class="ghost" data-act="archOne" data-s="${esc(sp.id)}" title="Archivia nella sua collezione">📦</button><button class="ghost" data-act="editSprite" data-s="${esc(sp.id)}">✎</button><button class="danger" data-act="delSprite" data-s="${esc(sp.id)}">🗑</button>`:""}
+      ${isAdmin&&selectMode?`<input type="checkbox" class="asel" data-s="${esc(sp.id)}"${selArch.has(sp.id)?" checked":""} title="Seleziona">`:""}${(rc=>sp.avatar?`<img class="av" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`)(rarityColor(sp.rarity))}
+      <h2>${esc(sp.name)}${leaving(sp)?` <small class="leave">⏳ parte il ${esc(fmtDate(sp.until))} alle 15:00</small>`:""}${spLocked(sp)?` <small>🔒 ${esc(sp.rel?"rilascio "+fmtDate(sp.rel):"rilascio da definire")}</small>`:""}</h2>
+      ${isAdmin?`<button class="ghost" data-act="editSprite" data-s="${esc(sp.id)}">✎</button><button class="danger" data-act="delSprite" data-s="${esc(sp.id)}">🗑</button>`:""}
       </div><div class="cells">${cells||'<span class="muted">Nessuna variante</span>'}</div></article>`;
   }).join("");
   const nL = sprites.filter(leaving).length, banner = nL ? `<div class="leavebar">⏳ ${nL} spiritell${nL===1?"o":"i"} in partenza a breve</div>` : "";
@@ -206,7 +212,7 @@ setInterval(() => { const g = sprites.filter(inList).map(x=>x.id).join()+"|"+spr
 document.addEventListener("change", e => {
   if(e.target.id==="flt"){filter=e.target.value;pinned.clear();render();}
   if(e.target.id==="srt"){sortKey=e.target.value;render();}
-  if(e.target.classList.contains("asel")) e.target.checked ? selArch.add(e.target.dataset.s) : selArch.delete(e.target.dataset.s);
+  if(e.target.classList.contains("asel")){ e.target.checked ? selArch.add(e.target.dataset.s) : selArch.delete(e.target.dataset.s); const c=$(".selcount"); if(c) c.textContent = selArch.size+" selezionati"; }
   if(e.target.classList.contains("csel")) e.target.checked ? selCol.add(e.target.dataset.s) : selCol.delete(e.target.dataset.s);
 });
 document.addEventListener("click", async e => {
@@ -231,7 +237,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, sp = sprites.find(x=>x.id===b.dataset.s);
   ({login, logout:()=>signOut(auth), friends:dlgFriends, pdf:dlgPdf, backup:dlgBackup, newSprite:()=>dlgSprite(), editSprite:()=>dlgSprite(sp),
     delSprite:async()=>{ if(confirm(`Eliminare ${sp.name}?`)) { await deleteDoc(doc(db,"sprites",sp.id)); logEv(`Eliminato spiritello «${sp.name}»`); } },
-    sortAsc:()=>{sortDir=1;render();}, sortDesc:()=>{sortDir=-1;render();}, variants:dlgVariants, collections:dlgCollections, archSel:()=>archiveSel(), archOne:()=>archiveSel([sp.id]), import:dlgImport, export:dlgExport, log:dlgLog}[a]||(()=>{}))();
+    sortAsc:()=>{sortDir=1;render();}, sortDesc:()=>{sortDir=-1;render();}, variants:dlgVariants, collections:dlgCollections, selMode:()=>{ selectMode=!selectMode; if(!selectMode) selArch.clear(); render(); }, selAll:()=>{ visibleIds().forEach(id=>selArch.add(id)); render(); }, selNone:()=>{ selArch.clear(); render(); }, selStop:()=>{ selectMode=false; selArch.clear(); render(); }, selArch:()=>archiveSel(), selDates:dlgSelDates, import:dlgImport, export:dlgExport, log:dlgLog}[a]||(()=>{}))();
 });
 function dlg(html,closeLabel="Chiudi"){const d=$("#dlg");d.innerHTML=html+`<div class="row"><button class="ghost" id="dclose">${closeLabel}</button></div>`;d.showModal();$("#dclose").onclick=()=>d.close();return d}
  
@@ -593,7 +599,7 @@ function colOpen(){ return $("#dlg").open && !!$("#colbody"); }
 function sprRow(sp){
   const vs = variants.filter(v=>(sp.variants||[]).includes(v.key)), rc = rarityColor(sp.rarity), got = vs.some(v=>stateOf(sp.id,v.key)>0);
   return `<div class="crow">${isAdmin?`<input type="checkbox" class="csel" data-s="${esc(sp.id)}"${selCol.has(sp.id)?" checked":""}>`:""}
-    <div class="cwho"><div class="cav${got?"":" off"}"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>${sp.avatar?`<img src="${esc(sp.avatar)}" alt="" loading="lazy">`:""}</div><span>${esc(sp.name)}${inList(sp)?"<br><i>in lista</i>":""}</span></div>
+    <div class="cwho">${sp.avatar?`<img class="av${got?"":" off"}" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av${got?"":" off"}"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`}<span>${esc(sp.name)}${inList(sp)?"<br><i>in lista</i>":""}</span></div>
     <div class="cvs">${vs.map(v=>{ const n=stateOf(sp.id,v.key), L=lockInfo(sp,v);
       return `<div class="ccell ${L?"lock s0":"s"+n}" data-s="${esc(sp.id)}" data-v="${esc(v.key)}" title="${L?"Non disponibile ("+esc(relText(L.date))+")":STATES[n]}"><span class="cdot" style="background:${esc(v.color)}"></span><span class="vname" style="color:${esc(v.color)}">${esc(v.name)}</span></div>`; }).join("")}</div></div>`;
 }
@@ -668,7 +674,7 @@ async function assignSel(){
   logEv(`Assegnati alla collezione «${c.name}»: ${ids.map(id=>sprites.find(s=>s.id===id).name).join(", ")}`); toast("Collezione assegnata");
 }
 function archiveSel(only){
-  const sel = (only||[...selArch]).map(id=>sprites.find(s=>s.id===id)).filter(Boolean); if(!sel.length) return toast("Spunta le caselle accanto ai nomi degli spiritelli da archiviare");
+  const sel = (only||[...selArch]).map(id=>sprites.find(s=>s.id===id)).filter(Boolean); if(!sel.length) return toast("Spunta i bollini degli spiritelli da archiviare");
   const nc = sel.filter(s=>!s.col);
   const d = dlg(`<h3>Archivia spiritelli</h3><p>Verranno tolti dalla lista attuale e resteranno nella loro collezione:</p>
     <div class="scroll">${sel.map(s=>`${esc(s.name)} <span class="muted">(${esc(colName(s.col)||"senza collezione")})</span>`).join("<br>")}</div>
@@ -686,4 +692,37 @@ function leavePopup(){
   const el = document.createElement("div"); el.className = "leavepop";
   el.innerHTML = `<b>⏳ Spiritelli in partenza entro una settimana</b><br>${L.map(s=>`${esc(s.name)} — ${esc(fmtDate(s.until))} ore 15:00`).join("<br>")}<br><button class="ghost">Ok</button>`;
   document.body.appendChild(el); el.querySelector("button").onclick = () => el.remove();
+}
+
+// Modifica di rilascio/partenza per gli spiritelli selezionati nella lista
+function dlgSelDates(){
+  const sel = [...selArch].map(id=>sprites.find(s=>s.id===id)).filter(Boolean); if(!sel.length) return toast("Spunta i bollini degli spiritelli da modificare");
+  const d = dlg(`<h3>Modifica date: ${sel.length} spiritelli</h3>
+    <div class="row"><span>Rilascio:</span><select id="mrel"><option value="keep">non modificare</option><option value="disp">disponibile</option><option value="nd">non disponibile fino al…</option></select><input type="date" id="mreld" disabled></div>
+    <div class="row"><span>Partenza (ore 15:00):</span><select id="mun"><option value="keep">non modificare</option><option value="clear">nessuna partenza</option><option value="set">partenza il…</option></select><input type="date" id="mund" disabled></div>
+    <div class="row"><button id="mnext">Riepilogo</button></div>`, "Annulla");
+  $("#mrel").onchange = () => { $("#mreld").disabled = $("#mrel").value!=="nd"; };
+  $("#mun").onchange = () => { $("#mund").disabled = $("#mun").value!=="set"; };
+  $("#mnext").onclick = () => {
+    const mr=$("#mrel").value, mu=$("#mun").value, rd=$("#mreld").value, ud=$("#mund").value;
+    if(mr==="keep" && mu==="keep") return toast("Nessuna modifica scelta");
+    if(mu==="set" && !ud) return toast("Scegli la data di partenza");
+    if(mu==="set" && new Date(ud+"T15:00:00") <= new Date()) return toast("La data di partenza è già passata");
+    const txt = [mr==="disp"?"Rilascio: <b>disponibile</b>":mr==="nd"?`Rilascio: <b>non disponibile ${rd?"fino al "+esc(fmtDate(rd)):"(data da definire)"}</b>`:"",
+                 mu==="clear"?"Partenza: <b>nessuna</b>":mu==="set"?`Partenza: <b>${esc(fmtDate(ud))} alle 15:00</b>`:""].filter(Boolean).join("<br>");
+    d.close();
+    const d2 = dlg(`<h3>Riepilogo</h3><p>Verranno modificati <b>${sel.length}</b> spiritelli:</p><div class="scroll">${sel.map(s=>esc(s.name)).join("<br>")}</div><p>${txt}</p><div class="row"><button id="mok">Conferma</button></div>`, "Indietro");
+    $("#dclose").onclick = () => { d2.close(); dlgSelDates(); };
+    $("#mok").onclick = async () => {
+      $("#mok").disabled = true;
+      try{
+        const patch = {};
+        if(mr==="disp") Object.assign(patch,{na:false,rel:"",vrel:{}});
+        if(mr==="nd") Object.assign(patch,{na:true,rel:rd||"",vrel:{}});
+        if(mu==="clear") patch.until = ""; if(mu==="set") patch.until = ud;
+        const b=writeBatch(db); sel.forEach(s=>b.update(doc(db,"sprites",s.id),patch)); await b.commit(); selArch.clear();
+        logEv(`Date modificate per ${sel.map(s=>s.name).join(", ")}: ${txt.replace(/<[^>]+>/g,"").replace(/\n|<br>/g," - ")}`); d2.close(); toast("Date aggiornate");
+      }catch(e){ $("#mok").disabled=false; toast("Errore: "+(e.code||e.message)); }
+    };
+  };
 }
