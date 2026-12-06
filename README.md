@@ -98,7 +98,7 @@ I collegamenti sono nell'`<head>` di `index.html`. Il colore `#082a38` (barra de
 Una riga per spiritello, con campi separati da `;`, tab o virgola:
 
 ```
-Nome; rarità (oppure -); disponibilità; data di rilascio (oppure -); URL avatar (oppure -); variante1; variante2; ...
+Nome; collezione (oppure -); rarità (oppure -); disponibilità; data di rilascio (oppure -); URL avatar (oppure -); variante1; variante2; ...
 ```
 
 - **Rarità:** `raro`, `epico`, `leggendario`, `mitico` (senza distinzione tra maiuscole e minuscole). La rarità colora lo sfondo dell'avatar nella pagina principale, con una sfumatura che parte dal colore pieno in alto e si scurisce scendendo (intensità regolabile con `RARITY_FADE` in cima ad `app.js`). Se la cella è vuota, contiene `-` o il testo non è riconosciuto, lo sfondo non c'è. Nome e colore di ogni rarità si cambiano nel blocco `RARITIES` in cima ad `app.js`, dove si possono anche aggiungere o togliere rarità.
@@ -106,17 +106,27 @@ Nome; rarità (oppure -); disponibilità; data di rilascio (oppure -); URL avata
 - **Disponibilità e data di rilascio:** `disponibile` oppure `non disponibile`; la data si scrive `AAAA-MM-GG` o `GG/MM/AAAA` (da Excel vanno bene anche le celle data) ed è letta solo per gli spiritelli non disponibili. Data vuota, `-` o non leggibile = a tempo indeterminato. La disponibilità delle singole varianti e le loro date non fanno parte del file: si gestiscono dalla finestra *Varianti* (e dalla modifica dello spiritello).
 - **Formati precedenti:** `Nome; rarità; URL; varianti…` e `Nome; URL; varianti…` vengono ancora riconosciuti (dall'intestazione, oppure dal contenuto della 2ª e 3ª colonna) e lasciano invariate disponibilità e rarità esistenti.
 - `-` indica un URL vuoto (nella colonna avatar il vecchio avatar viene mantenuto). Il numero di varianti può essere diverso da riga a riga. La riga di intestazione è facoltativa.
-- Le varianti **sostituiscono** quelle precedenti: dopo l'import l'elenco varianti contiene solo quelle presenti nel file, nell'ordine in cui compaiono. Nome e colore di una variante già esistente con lo stesso nome vengono mantenuti.
+- **Collezione:** gli spiritelli importati entrano nella lista attuale e nella collezione indicata (confronto senza maiuscole/accenti). Se una o più collezioni non esistono (anche per errori di battitura) compare un riepilogo con le nuove collezioni e i loro spiritelli: si può creare tutto e importare, oppure tornare indietro. I file senza la colonna collezione vengono riconosciuti e lasciano invariata la collezione.
+- Le varianti del file vengono **aggiunte** a quelle esistenti: nessuna variante viene cancellata e le esistenti mantengono nome, colore e ordine (se erano archiviate tornano attive).
 - Gli spiritelli seguono l'**ordine del foglio**, non quello alfabetico.
-- La casella *Elimina gli spiritelli non presenti nel file* (spenta di default) permette di sostituire completamente l'elenco. Se è spenta, gli spiritelli non presenti nel file restano in fondo all'elenco, senza le varianti vecchie.
+- La casella *Togli dalla lista attuale gli spiritelli non presenti nel file* (spenta di default) li archivia: spariscono dalla lista ma restano nella loro collezione. Se è spenta restano in fondo all'elenco.
 
 ### Log delle modifiche
 Visibile solo agli admin. Registra: caricamento di una nuova lista, aggiunta di una variante (nome e colore), modifica ed eliminazione di una variante, aggiunta ed eliminazione di uno spiritello, modifica di uno spiritello (cambio nome, avatar, varianti aggiunte o eliminate).
 
+### Collezioni e archivio
+- **📚 Collezioni** (tutti): tendine con le collezioni, dalla più recente (★ attuale, solo quella in cima) alle più vecchie; la collezione attuale non coincide per forza con la lista della home. Ogni spiritello è un pallino con avatar su sfondo di rarità, seguito da un pallino per variante nel suo colore con il nome sotto; oscurati se non posseduti. Un click cambia lo stato come nella lista principale.
+- **Lista attuale:** uno spiritello è visibile se è non archiviato (oppure ha raggiunto la *data di aggiunta*) e non ha superato la *data di partenza* alle 15:00 (ora del dispositivo, controllo ogni 30 s). Nessun dato viene cancellato: esce dalla lista e resta nella sua collezione.
+- **Admin, da Collezioni:** si spuntano gli spiritelli e *Aggiungi selezionati alla lista attuale* chiede data di aggiunta e di partenza (entrambe facoltative) con riepilogo prima della conferma; *Assegna collezione ai selezionati* sposta spiritelli in una collezione (anche nuova, con conferma). In ogni tendina gli admin hanno ▲▼ (riordino: la prima è l'attuale), *Rinomina* ed *Elimina* (gli spiritelli non vengono eliminati, finiscono in «Senza collezione»). Le nuove collezioni create da import o modifica si aggiungono in cima. Gli spiritelli senza collezione compaiono in «Senza collezione».
+- **Admin, dalla lista:** il pulsante 📦 su ogni riga archivia un singolo spiritello; la casella accanto al nome e *📦 Archivia selezionati* tolgono gli spiritelli dalla lista attuale (con riepilogo). Nella modifica ✎ si impostano collezione e data di partenza; se la collezione non esiste viene chiesto di crearla.
+- **Varianti:** il pulsante 📦 archivia una variante (nascosta nella lista attuale e nel contatore, visibile nelle collezioni); *Archivio varianti* permette di modificarne nome, colore e disponibilità (le modifiche valgono ovunque) o di ripristinarla.
+- **In partenza:** gli spiritelli che partono entro 7 giorni hanno la scritta rossa, un contatore in cima alla lista e un popup rosso all'apertura.
+
 ## Struttura dei dati (Firestore)
 
-- `sprites/{id}`: `name`, `avatar`, `rarity` (chiave della rarità, es. `epico`; vuota = nessuna), `na` (non disponibile), `rel` (data di rilascio `AAAA-MM-GG`, vuota = indeterminata), `vrel` (data per ogni variante: chiave variante → data), `variants` (lista di chiavi), `order` (posizione nell'elenco)
-- `config/variants`: `list`, elenco globale ordinato di `{key, name, color}` più, se non disponibile, `na: true` e `rel`
+- `sprites/{id}`: `name`, `avatar`, `rarity` (chiave della rarità, es. `epico`; vuota = nessuna), `na` (non disponibile), `rel` (data di rilascio `AAAA-MM-GG`, vuota = indeterminata), `vrel` (data per ogni variante: chiave variante → data), `variants` (lista di chiavi), `order` (posizione nell'elenco), `col` (chiave collezione), `arch` (archiviato), `from` / `until` (data di aggiunta e di partenza alle 15:00, facoltative)
+- `config/variants`: `list`, elenco globale ordinato di `{key, name, color}` più, se non disponibile, `na: true` e `rel`, e `arch: true` se archiviata
+- `config/collections`: `list` (`{key, name}`) dalla più vecchia alla più recente; l'ultima è la collezione attuale
 - `users/{uid}`: `name`, `friends` (lista di UID), `states` (chiave `idSpiritello__chiaveVariante` con valore 1 = posseduto, 2 = incoronato; assente = non posseduto)
 - `log/{id}`: `text`, `ts`, `by`
 
@@ -136,6 +146,8 @@ Gli stati degli utenti usano la chiave della variante, non la sua posizione né 
 9. **Non disponibile:** spiritelli e varianti non ancora rilasciati, con data di rilascio, lucchetto, riga oscurata e nuove colonne nel formato di import ed export.
 10. **Disponibilità automatica e filtri:** la data di rilascio rende disponibili spiritelli e varianti in automatico; nuovo filtro *Solo disponibili*; *Solo posseduti* nasconde i non disponibili, *Solo mancanti* li mostra.
 11. **Ordina per:** ordinamento per data di aggiunta, rarità o alfabetico, crescente o decrescente.
+
+12. **Collezioni e archivio:** colonna collezione in import/export, finestra *Collezioni*, aggiunta alla lista con date di aggiunta e partenza (rimozione automatica alle 15:00), archiviazione, archivio varianti, import che aggiunge varianti senza cancellarne, avviso rosso per gli spiritelli in partenza. Le regole Firestore non cambiano.
 
 ## Risoluzione dei problemi
 
