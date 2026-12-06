@@ -385,13 +385,13 @@ async function readRows(f){
   if(/\.(csv|txt)$/i.test(f.name)) return parseText(await f.text());
   const wb=XLSX.read(await f.arrayBuffer()); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:""}).map(r=>r.map(c=>String(c).trim()));
 }
-function dlgImport(){
-  const d = dlg(`<h3>Importa spiritelli</h3><p class="muted">Una riga per spiritello: <b>Nome; collezione; rarità; disponibilità; data rilascio; URL (o -); variante1; variante2…</b><br>Rarità: ${Object.keys(RARITIES).join(", ")} oppure -. Disponibilità: <i>disponibile</i> o <i>non disponibile</i>; data AAAA-MM-GG o GG/MM/AAAA, oppure -. I formati precedenti (senza collezione, e quelli più vecchi) vengono riconosciuti e lasciano invariate le impostazioni mancanti.<br>Formati: txt, csv, xlsx, ods. Gli spiritelli importati entrano nella lista attuale (nella loro collezione, che se non esiste ti verrà chiesto di creare) e seguono l'ordine del foglio. Le varianti del file vengono <b>aggiunte</b> a quelle esistenti, senza cancellare nulla.</p>
+function dlgImport(toArchive){   // toArchive: import dalla finestra Collezioni, solo archivio (non entra nella lista attuale)
+  const d = dlg(`<h3>${toArchive?"Importa una collezione nell'archivio":"Importa spiritelli"}</h3><p class="muted">Una riga per spiritello: <b>Nome; collezione; rarità; disponibilità; data rilascio; URL (o -); variante1; variante2…</b><br>Rarità: ${Object.keys(RARITIES).join(", ")} oppure -. Disponibilità: <i>disponibile</i> o <i>non disponibile</i>; data AAAA-MM-GG o GG/MM/AAAA, oppure -. I formati precedenti (senza collezione, e quelli più vecchi) vengono riconosciuti e lasciano invariate le impostazioni mancanti.<br>Formati: txt, csv, xlsx, ods. ${toArchive?"Gli spiritelli entrano <b>solo nell'archivio</b>, nella loro collezione (se non esiste ti verrà chiesto di crearla) e non compaiono nella lista attuale: potrai aggiungerli alla home più avanti. Quelli già esistenti vengono aggiornati e restano dove sono.":"Gli spiritelli importati entrano nella lista attuale (nella loro collezione, che se non esiste ti verrà chiesto di creare) e seguono l'ordine del foglio."} Le varianti del file vengono <b>aggiunte</b> a quelle esistenti, senza cancellare nulla.</p>
     <div class="row"><input type="file" id="ifile" accept=".txt,.csv,.xlsx,.xls,.ods"><button id="igo">Importa</button></div>
-    <div class="row"><label class="chk"><input type="checkbox" id="irep">Togli dalla lista attuale gli spiritelli non presenti nel file (restano nelle loro collezioni)</label></div>`);
+    ${toArchive?`<div class="row"><input id="icol" placeholder="Nome collezione (se il file non ha la colonna collezione)"></div>`:`<div class="row"><label class="chk"><input type="checkbox" id="irep">Togli dalla lista attuale gli spiritelli non presenti nel file (restano nelle loro collezioni)</label></div>`}`);
   $("#igo").onclick = async () => {
     const f=$("#ifile").files[0]; if(!f) return toast("Scegli un file");
-    const replace=$("#irep").checked;
+    const replace = !toArchive && $("#irep").checked, defCol = toArchive ? $("#icol").value.trim() : "";
     let rows=(await readRows(f)).filter(r=>r[0]); const header = rows.length&&/^(nome|name)$/i.test(rows[0][0]) ? rows.shift() : null;
     // Colonne opzionali, riconosciute dall'intestazione o dal contenuto: collezione (2ª), poi rarità, disponibilità+data, avatar
     const isDisp = c => /^(non\s+)?disponibile$/i.test(c||"");
@@ -405,7 +405,7 @@ function dlgImport(){
       const keys=r.slice(ci+1).filter(Boolean).map(n=>{
         const k=slug(n); if(!k) return k;
         const ex=vl.find(v=>v.key===k);
-        if(!ex){ vl.push({key:k,name:n,color:DEFAULT_VARIANT_COLOR}); addedV.push(n); } else if(ex.arch) delete ex.arch;
+        if(!ex){ vl.push({key:k,name:n,color:DEFAULT_VARIANT_COLOR,...(toArchive?{arch:true}:{})}); addedV.push(n); } else if(ex.arch && !toArchive) delete ex.arch;
         return k;
       }).filter(Boolean);
       const old=sprites.find(s=>s.id===slug(r[0]));
@@ -413,29 +413,35 @@ function dlgImport(){
       const rel = hasAv ? (na ? parseDate(r[3+o]) : "") : (old?.rel||"");
       const keepV = na && old && !!old.na===na && (old.rel||"")===rel;
       const vrel = keepV ? Object.fromEntries(Object.entries(old.vrel||{}).filter(([k])=>keys.includes(k))) : {};
-      const cn = hasCol && r[1] && r[1]!=="-" ? r[1].trim() : "";
+      const cn = (hasCol && r[1] && r[1]!=="-" ? r[1].trim() : "") || defCol;
       return {id:slug(r[0]),name:r[0],cn,col:old?.col||"",avatar:(r[ci]&&r[ci]!=="-")?r[ci]:(old?.avatar||""),rarity:hasRar?rarityKey(r[1+o]):rarityKey(old?.rarity),na,rel,vrel,variants:[...new Set(keys)]};
     }).filter(o=>o.id);
+    if(toArchive && ops.some(p=>!p.cn)) return toast("Indica la collezione: manca nel file e nel campo del nome");
     // collezioni: quelle non trovate (anche per errori di battitura) vanno confermate
     const newCols = new Map();
     ops.forEach(p => { if(!p.cn) return; const ex=findCol(p.cn); if(ex){ p.col=ex.key; return; } const k=slug(p.cn); p.col=k; if(!newCols.has(k)) newCols.set(k,{key:k,name:p.cn,sprites:[]}); newCols.get(k).sprites.push(p.name); });
     const go = async () => {
       const ids=new Set(ops.map(p=>p.id));
-      const writes=ops.map((p,i)=>b=>b.set(doc(db,"sprites",p.id),{name:p.name,avatar:p.avatar,rarity:p.rarity,na:p.na,rel:p.rel,vrel:p.vrel,variants:p.variants,order:i,col:p.col,arch:false,from:"",until:""}));
-      sprites.filter(s=>!ids.has(s.id)).forEach((s,i)=>writes.push(b=> replace ? b.update(doc(db,"sprites",s.id),{arch:true,from:"",until:""}) : b.update(doc(db,"sprites",s.id),{order:ops.length+i})));
+      const maxOrd=Math.max(-1,...sprites.map(s=>s.order??-1));
+      const writes=ops.map((p,i)=>b=>{
+        const ref=doc(db,"sprites",p.id), base={name:p.name,avatar:p.avatar,rarity:p.rarity,na:p.na,rel:p.rel,vrel:p.vrel,variants:p.variants,col:p.col};
+        if(toArchive) return sprites.some(s=>s.id===p.id) ? b.update(ref,base) : b.set(ref,{...base,order:maxOrd+1+i,arch:true,from:"",until:""});   // solo archivio: lista attuale e ordine invariati
+        return b.set(ref,{...base,order:i,arch:false,from:"",until:""});
+      });
+      if(!toArchive) sprites.filter(s=>!ids.has(s.id)).forEach((s,i)=>writes.push(b=> replace ? b.update(doc(db,"sprites",s.id),{arch:true,from:"",until:""}) : b.update(doc(db,"sprites",s.id),{order:ops.length+i})));
       await saveVariants(vl);
       if(newCols.size) await saveCols([...collections,...[...newCols.values()].map(({key,name})=>({key,name}))]);
       for(let i=0;i<writes.length;i+=400){const b=writeBatch(db); writes.slice(i,i+400).forEach(w=>w(b)); await b.commit();}
-      logEv(`Caricata nuova lista di spiritelli: ${ops.length} spiritelli, ${addedV.length} nuove varianti${addedV.length?" ("+addedV.join(", ")+")":""}${newCols.size?", nuove collezioni: "+[...newCols.values()].map(c=>c.name).join(", "):""}${replace?" - spiritelli non presenti tolti dalla lista attuale":""}`);
+      logEv(`${toArchive?"Importata nell'archivio una collezione":"Caricata nuova lista di spiritelli"}: ${ops.length} spiritelli, ${addedV.length} nuove varianti${addedV.length?" ("+addedV.join(", ")+")":""}${newCols.size?", nuove collezioni: "+[...newCols.values()].map(c=>c.name).join(", "):""}${replace?" - spiritelli non presenti tolti dalla lista attuale":""}`);
       toast(`Importati ${ops.length} spiritelli`);
     };
     d.close();
-    if(!newCols.size) return go();
+    if(!newCols.size) return go().then(()=>{ if(toArchive) dlgCollections(); });
     const d2 = dlg(`<h3>Collezioni non trovate</h3><p>Nel file ci sono <b>${newCols.size}</b> collezioni che non esistono ancora. Se sono errori di battitura, torna indietro e correggi il file.</p>
       <div class="scroll">${[...newCols.values()].map(c=>`<b>${esc(c.name)}</b> (${c.sprites.length}): ${c.sprites.map(esc).join(", ")}`).join("<br><br>")}</div>
       <div class="row"><button id="ccok">Crea le collezioni e importa</button></div>`, "Indietro");
-    $("#dclose").onclick = () => { d2.close(); dlgImport(); };
-    $("#ccok").onclick = async () => { $("#ccok").disabled = true; try{ await go(); d2.close(); }catch(e){ $("#ccok").disabled=false; toast("Errore durante l'importazione: "+(e.code||e.message)); } };
+    $("#dclose").onclick = () => { d2.close(); dlgImport(toArchive); };
+    $("#ccok").onclick = async () => { $("#ccok").disabled = true; try{ await go(); d2.close(); if(toArchive) dlgCollections(); }catch(e){ $("#ccok").disabled=false; toast("Errore durante l'importazione: "+(e.code||e.message)); } };
   };
 }
 function dlgExport(){
@@ -613,8 +619,8 @@ function fillCollections(){
     ${g.sp.map(sprRow).join("")||'<p class="muted" style="padding:0 12px">Nessuno spiritello.</p>'}</details>`).join("") || '<p class="muted">Nessuna collezione.</p>';
 }
 function dlgCollections(){
-  const d = dlg(`<h3>Collezioni</h3>${isAdmin?`<div class="row"><button id="cadd">➕ Aggiungi selezionati alla lista attuale</button><button class="ghost" id="cassign">Assegna collezione ai selezionati</button></div><p class="muted">Le frecce ▲▼ ordinano le collezioni: quella in cima è l'attuale (★).</p>`:""}<div id="colbody"></div>`);
-  if(isAdmin){ $("#cadd").onclick = addSelToList; $("#cassign").onclick = assignSel; }
+  const d = dlg(`<h3>Collezioni</h3>${isAdmin?`<div class="row"><button id="cadd">➕ Aggiungi selezionati alla lista attuale</button><button class="ghost" id="cassign">Assegna collezione ai selezionati</button><button class="ghost" id="cimp">⬆ Importa collezione</button></div><p class="muted">Le frecce ▲▼ ordinano le collezioni: quella in cima è l'attuale (★).</p>`:""}<div id="colbody"></div>`);
+  if(isAdmin){ $("#cadd").onclick = addSelToList; $("#cassign").onclick = assignSel; $("#cimp").onclick = () => { $("#dlg").close(); dlgImport(true); }; }
   d.onclick = async e => {
     const a = e.target.dataset?.ca; if(!a) return;
     const key = e.target.closest(".ccon").dataset.c, i = collections.findIndex(c=>c.key===key); if(i<0) return;
