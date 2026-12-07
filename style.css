@@ -152,12 +152,18 @@ button.ghost.sdir.on{background:var(--accent);color:var(--accent-text)}
 .selcount{color:#ffb02e;font-weight:700;margin-right:4px}
 button.sel{background:#ffb02e;color:#1a1200}
 button.sel:hover{box-shadow:0 0 12px rgba(255,176,46,.6)}
-.asel,.csel{appearance:none;-webkit-appearance:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--muted);background:var(--tile-bg);
+.asel,.csel,.rsel{appearance:none;-webkit-appearance:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--muted);background:var(--tile-bg);
   display:inline-grid;place-items:center;cursor:pointer;flex:none;margin:0 6px 0 0;vertical-align:middle}
-.asel:checked,.csel:checked{background:#ffb02e;border-color:#ffb02e}
-.asel:checked::after,.csel:checked::after{content:"✓";color:#1a1200;font-weight:700;font-size:.85rem}
+.asel:checked,.csel:checked,.rsel:checked{background:#ffb02e;border-color:#ffb02e}
+.asel:checked::after,.csel:checked::after,.rsel:checked::after{content:"✓";color:#1a1200;font-weight:700;font-size:.85rem}
 /* Immagini nelle collezioni: stessa dimensione e cornice tonda della home */
 .cwho{width:76px}
 .av.off{filter:var(--obscured-filter)}
 
 .crow > button{flex:none;padding:3px 9px}
+
+/* Ritorni previsti */
+.rgrp{border:1px solid var(--card-border);border-radius:10px;margin:10px 0;background:var(--tile-bg)}
+.rhead{padding:9px 12px;font-family:var(--font-title);border-bottom:1px solid var(--card-border)}
+.rgrp .ccon{padding:0 10px}
+.ccell.ro{cursor:default}

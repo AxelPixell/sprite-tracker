@@ -89,6 +89,7 @@ let sortKey = "added", sortDir = 1;   // ordinamento: added (ordine di aggiunta/
 let loaded = false;   // diventa true alla prima risposta di Firestore
 let logs = [], logUnsub = null;   // registro modifiche (solo admin)
 let collections = [], curCols = [];   // collezioni: [{key,name}] e chiavi delle collezioni "attuali" (config/collections)
+let selRet = new Set();   // spiritelli spuntati in "Ritorni previsti" (admin)
 let selectMode = false;   // modalità selezione (solo admin, lista principale)
 let selArch = new Set(), selCol = new Set(), openCols = new Set(), leaveShown = false;
  
@@ -167,7 +168,7 @@ function render(){
   }
   let tb = "";
   if(user) tb += `<select id="flt"><option value="all">Tutti</option><option value="avail">Solo disponibili</option><option value="owned">Solo posseduti</option><option value="missing">Solo mancanti</option></select>`;
-  tb += `<button data-act="collections">📚 Collezioni</button>`;
+  tb += `<button data-act="collections">📚 Collezioni</button><button data-act="returns">⏳ Ritorni previsti</button>`;
   tb += `<span class="sortbox pill"><span>Ordina per</span><select id="srt"><option value="added">Data</option><option value="rarity">Rarità</option><option value="alpha">Alfabetico</option></select><button class="ghost sdir${sortDir===1?" on":""}" data-act="sortAsc" title="Ordine crescente">▲</button><button class="ghost sdir${sortDir===-1?" on":""}" data-act="sortDesc" title="Ordine decrescente">▼</button></span>`;
   if(user) tb += `<span class="pill counter" title="Varianti possedute o incoronate / totale delle varianti disponibili di tutti gli spiritelli (tra parentesi: quante sono incoronate)">Posseduti: <b>${cnt.owned}</b> / ${cnt.total} (👑 ${cnt.crown})</span>
     <button data-act="friends">👥 Amici</button><button data-act="pdf">📄 PDF</button><button data-act="backup">💾 Backup</button>`;
@@ -198,7 +199,7 @@ function render(){
   $("#list").innerHTML = loadError ? `<p class="muted">⚠ ${esc(loadError)}</p>`
     : !loaded ? '<p class="muted">Caricamento…</p>'
     : (banner + (list || '<p class="muted">Nessuno spiritello da mostrare.</p>'));
-  leavePopup(); if(colOpen()) fillCollections();
+  leavePopup(); if(colOpen()) fillCollections(); if(retOpen()) fillReturns();
 }
  
 // A mezzanotte ricalcola la disponibilità (data di rilascio raggiunta) senza dover ricaricare la pagina
@@ -214,10 +215,12 @@ document.addEventListener("change", e => {
   if(e.target.id==="srt"){sortKey=e.target.value;render();}
   if(e.target.classList.contains("asel")){ e.target.checked ? selArch.add(e.target.dataset.s) : selArch.delete(e.target.dataset.s); const c=$(".selcount"); if(c) c.textContent = selArch.size+" selezionati"; }
   if(e.target.classList.contains("csel")) e.target.checked ? selCol.add(e.target.dataset.s) : selCol.delete(e.target.dataset.s);
+  if(e.target.classList.contains("rsel")) e.target.checked ? selRet.add(e.target.dataset.s) : selRet.delete(e.target.dataset.s);
 });
 document.addEventListener("click", async e => {
   const cc = e.target.closest(".ccell");
   if(cc){
+    if(cc.classList.contains("ro")) return;
     if(!user) return toast("Accedi con Google per segnare i tuoi spiritelli");
     if(cc.classList.contains("lock")) return toast("Non ancora disponibile");
     const {s,v}=cc.dataset, n=(stateOf(s,v)+1)%3;
@@ -237,7 +240,7 @@ document.addEventListener("click", async e => {
   const a = b.dataset.act, sp = sprites.find(x=>x.id===b.dataset.s);
   ({login, logout:()=>signOut(auth), friends:dlgFriends, pdf:dlgPdf, backup:dlgBackup, newSprite:()=>dlgSprite(), editSprite:()=>dlgSprite(sp),
     delSprite:async()=>{ if(confirm(`Eliminare ${sp.name}?`)) { await deleteDoc(doc(db,"sprites",sp.id)); logEv(`Eliminato spiritello «${sp.name}»`); } },
-    sortAsc:()=>{sortDir=1;render();}, sortDesc:()=>{sortDir=-1;render();}, variants:dlgVariants, collections:dlgCollections, selMode:()=>{ selectMode=!selectMode; if(!selectMode) selArch.clear(); render(); }, selAll:()=>{ visibleIds().forEach(id=>selArch.add(id)); render(); }, selNone:()=>{ selArch.clear(); render(); }, selStop:()=>{ selectMode=false; selArch.clear(); render(); }, selArch:()=>archiveSel(), selDates:dlgSelDates, import:dlgImport, export:dlgExport, log:dlgLog}[a]||(()=>{}))();
+    sortAsc:()=>{sortDir=1;render();}, sortDesc:()=>{sortDir=-1;render();}, variants:dlgVariants, collections:dlgCollections, returns:dlgReturns, selMode:()=>{ selectMode=!selectMode; if(!selectMode) selArch.clear(); render(); }, selAll:()=>{ visibleIds().forEach(id=>selArch.add(id)); render(); }, selNone:()=>{ selArch.clear(); render(); }, selStop:()=>{ selectMode=false; selArch.clear(); render(); }, selArch:()=>archiveSel(), selDates:dlgSelDates, import:dlgImport, export:dlgExport, log:dlgLog}[a]||(()=>{}))();
 });
 function dlg(html,closeLabel="Chiudi"){const d=$("#dlg");d.innerHTML=html+`<div class="row"><button class="ghost" id="dclose">${closeLabel}</button></div>`;d.showModal();$("#dclose").onclick=()=>d.close();return d}
  
@@ -590,13 +593,13 @@ function dlgPdf(){
 
 /* ---------- Collezioni (archivio) ---------- */
 function colOpen(){ return $("#dlg").open && !!$("#colbody"); }
-function sprRow(sp){
+function sprRow(sp, ro){
   const vs = variants.filter(v=>(sp.variants||[]).includes(v.key)), rc = rarityColor(sp.rarity), got = vs.some(v=>stateOf(sp.id,v.key)>0);
-  return `<div class="crow">${isAdmin?`<input type="checkbox" class="csel" data-s="${esc(sp.id)}"${selCol.has(sp.id)?" checked":""}>`:""}
-    <div class="cwho">${sp.avatar?`<img class="av${got?"":" off"}" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av${got?"":" off"}"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`}<span>${esc(sp.name)}${inList(sp)?"<br><i>in lista</i>":""}</span></div>
-    ${isAdmin?`<button class="ghost" data-ca="spv" data-s="${esc(sp.id)}" title="Aggiungi o togli varianti a questo spiritello">🎨</button>`:""}
+  return `<div class="crow">${isAdmin?(ro?`<input type="checkbox" class="rsel" data-s="${esc(sp.id)}"${selRet.has(sp.id)?" checked":""}>`:`<input type="checkbox" class="csel" data-s="${esc(sp.id)}"${selCol.has(sp.id)?" checked":""}>`):""}
+    <div class="cwho">${sp.avatar?`<img class="av${got?"":" off"}" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av${got?"":" off"}"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`}<span>${esc(sp.name)}${!ro&&inList(sp)?"<br><i>in lista</i>":""}</span></div>
+    ${isAdmin&&!ro?`<button class="ghost" data-ca="spv" data-s="${esc(sp.id)}" title="Aggiungi o togli varianti a questo spiritello">🎨</button>`:""}
     <div class="cvs">${vs.map(v=>{ const n=stateOf(sp.id,v.key), L=lockInfo(sp,v);
-      return `<div class="ccell ${L?"lock s0":"s"+n}" data-s="${esc(sp.id)}" data-v="${esc(v.key)}" title="${L?"Non disponibile ("+esc(relText(L.date))+")":STATES[n]}"><span class="cdot" style="background:${esc(v.color)}"></span><span class="vname" style="color:${esc(v.color)}">${esc(v.name)}</span></div>`; }).join("")}</div></div>`;
+      return `<div class="ccell ${ro?"ro ":""}${L?"lock s0":"s"+n}" data-s="${esc(sp.id)}" data-v="${esc(v.key)}" title="${L?"Non disponibile ("+esc(relText(L.date))+")":STATES[n]}"><span class="cdot" style="background:${esc(v.color)}"></span><span class="vname" style="color:${esc(v.color)}">${esc(v.name)}</span></div>`; }).join("")}</div></div>`;
 }
 function fillCollections(){
   document.querySelectorAll("#colbody details").forEach(x => x.open ? openCols.add(x.dataset.c) : openCols.delete(x.dataset.c));
@@ -605,7 +608,7 @@ function fillCollections(){
   const orph = sprites.filter(s=>!s.col || !known.has(s.col)); if(orph.length) groups.push({key:"_",name:"Senza collezione",real:false,sp:orph});
   $("#colbody").innerHTML = groups.map((g,gi)=>`<details data-c="${esc(g.key)}"${openCols.has(g.key)?" open":""}><summary>${esc(g.name)}${isCurCol(g.key)?" ★ attuale":""} <span class="muted">(${g.sp.length})</span></summary>
     ${isAdmin&&g.real?`<div class="row ccon" data-c="${esc(g.key)}"><button class="ghost" data-ca="up" title="Più recente"${gi===0?" disabled":""}>▲</button><button class="ghost" data-ca="down" title="Più vecchia"${groups[gi+1]?.real?"":" disabled"}>▼</button><button class="ghost" data-ca="edit">✎ Modifica</button><button class="danger" data-ca="del">🗑 Elimina</button></div>`:""}
-    ${g.sp.map(sprRow).join("")||'<p class="muted" style="padding:0 12px">Nessuno spiritello.</p>'}</details>`).join("") || '<p class="muted">Nessuna collezione.</p>';
+    ${g.sp.map(x=>sprRow(x)).join("")||'<p class="muted" style="padding:0 12px">Nessuno spiritello.</p>'}</details>`).join("") || '<p class="muted">Nessuna collezione.</p>';
 }
 function dlgCollections(){
   const d = dlg(`<h3>Collezioni</h3>${isAdmin?`<div class="row"><button id="cadd">➕ Aggiungi selezionati alla lista attuale</button><button class="ghost" id="cassign">Assegna collezione ai selezionati</button><button class="ghost" id="cimp">⬆ Importa collezione</button></div><p class="muted">Le frecce ▲▼ ordinano le collezioni: quella in cima è l'attuale (★).</p>`:""}<div id="colbody"></div>`);
@@ -784,5 +787,56 @@ function dlgSprVariants(id){
       if(rem.length) ch.push("varianti eliminate: "+rem.map(vn).join(", "));
       logEv(`Spiritello «${sp.name}» modificato: `+ch.join("; ")); d.close(); dlgCollections(); toast("Varianti aggiornate");
     }catch(e){ toast("Errore: "+(e.code||e.message)); }
+  };
+}
+
+/* ---------- Ritorni previsti ---------- */
+// Programmati: spiritelli archiviati con data di aggiunta (rilascio) futura. Quando la data arriva entrano da soli nella lista attuale.
+const retSprites = () => sprites.filter(sp => sp.from && todayStr() < sp.from);
+function retOpen(){ return $("#dlg").open && !!$("#retbody"); }
+function retGroup(f, u){ return retSprites().filter(sp => sp.from===f && (sp.until||"")===u); }
+function fillReturns(){
+  const g = new Map();
+  retSprites().forEach(sp => { const k = sp.from+"|"+(sp.until||""); if(!g.has(k)) g.set(k,{from:sp.from,until:sp.until||"",sp:[]}); g.get(k).sp.push(sp); });
+  const groups = [...g.values()].sort((a,b)=>a.from.localeCompare(b.from) || (a.until||"9").localeCompare(b.until||"9"));
+  $("#retbody").innerHTML = groups.map(x=>`<div class="rgrp" data-f="${esc(x.from)}" data-u="${esc(x.until)}"><div class="rhead">Rilascio <b>${esc(fmtDate(x.from))}</b> · ${x.until?`Partenza <b>${esc(fmtDate(x.until))}</b> ore 15:00`:"nessuna partenza"}</div>
+    ${isAdmin?`<div class="row ccon"><button class="ghost" data-ra="dates">🗓 Modifica date</button><button class="danger" data-ra="rem">🗑 Rimuovi selezionati</button></div>`:""}
+    ${x.sp.map(sp=>sprRow(sp,true)).join("")}</div>`).join("") || '<p class="muted">Nessun ritorno previsto al momento.</p>';
+}
+function dlgReturns(){
+  const d = dlg(`<h3>⏳ Ritorni previsti</h3><p class="muted">Spiritelli programmati per tornare nella lista, con data di rilascio e di partenza. I bollini mostrano il tuo stato e qui non si modificano.</p><div id="retbody"></div>`);
+  d.onclick = async e => {
+    const a = e.target.dataset?.ra; if(!a) return;
+    const grp = e.target.closest(".rgrp"), list = retGroup(grp.dataset.f, grp.dataset.u);
+    if(a==="dates"){ if(!list.length) return; $("#dlg").close(); return dlgRetDates(list); }
+    if(a==="rem"){
+      const sel = list.filter(sp=>selRet.has(sp.id)); if(!sel.length) return toast("Spunta gli spiritelli da rimuovere dalla programmazione");
+      if(!confirm(`Rimuovere ${sel.length} spiritelli dalla programmazione? Resteranno nella loro collezione.`)) return;
+      try{
+        const b=writeBatch(db); sel.forEach(sp=>b.update(doc(db,"sprites",sp.id),{arch:true,from:"",until:""})); await b.commit();
+        sel.forEach(sp=>selRet.delete(sp.id)); logEv(`Rimossi dai ritorni previsti: ${sel.map(sp=>sp.name).join(", ")}`); toast("Rimossi dalla programmazione");
+      }catch(err){ toast("Errore: "+(err.code||err.message)); }
+    }
+  };
+  fillReturns();
+}
+function dlgRetDates(list){
+  const d = dlg(`<h3>Modifica date del gruppo</h3><p class="muted">${list.length} spiritelli: ${list.map(sp=>esc(sp.name)).join(", ")}</p>
+    <div class="row"><span>Data di rilascio:</span><input type="date" id="rdf" value="${esc(list[0].from)}"></div>
+    <div class="row"><span>Data di partenza (ore 15:00, facoltativa):</span><input type="date" id="rdu" value="${esc(list[0].until||"")}"></div>
+    <div class="row"><button id="rdok">Salva</button></div>`, "Indietro");
+  $("#dclose").onclick = () => { d.close(); dlgReturns(); };
+  $("#rdok").onclick = async () => {
+    const nf=$("#rdf").value, nu=$("#rdu").value;
+    if(!nf) return toast("Data di rilascio mancante");
+    if(nu && nu<nf) return toast("La data di partenza è prima di quella di rilascio");
+    if(nu && new Date(nu+"T15:00:00") <= new Date()) return toast("La data di partenza è già passata");
+    if(nf<=todayStr() && !confirm("La data di rilascio è oggi o già passata: gli spiritelli entreranno subito nella lista attuale. Continuare?")) return;
+    $("#rdok").disabled = true;
+    try{
+      const b=writeBatch(db); list.forEach(sp=>b.update(doc(db,"sprites",sp.id),{from:nf,until:nu})); await b.commit();
+      logEv(`Date modificate per ${list.map(sp=>sp.name).join(", ")}: rilascio ${fmtDate(nf)}, partenza ${nu?fmtDate(nu)+" ore 15:00":"nessuna"}`);
+      d.close(); dlgReturns(); toast("Date aggiornate");
+    }catch(err){ $("#rdok").disabled=false; toast("Errore: "+(err.code||err.message)); }
   };
 }
