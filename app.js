@@ -316,11 +316,7 @@ function dlgVariants(){
     ${variants.filter(v=>!v.arch).map(v=>`<div class="row vrow" data-k="${esc(v.key)}"><span class="mv"><button class="ghost" data-a="up" title="Sposta su">▲</button><button class="ghost" data-a="down" title="Sposta giù">▼</button></span><input type="color" value="${esc(v.color)}"><input class="vnm" value="${esc(v.name)}"><label class="chk" title="Variante non disponibile in tutti gli spiritelli"><input type="checkbox" class="vna" ${v.na?"checked":""}>non disp.</label><input type="date" class="vrl" ${v.na?"":"disabled"} value="${esc(v.rel)}" title="Data di rilascio (vuota = a tempo indeterminato)">${v.na&&v.rel&&v.rel<=todayStr()?'<span class="muted">(già disponibile)</span>':""}
       <button data-a="save">Salva</button><button class="ghost" data-a="arch" title="Archivia variante">📦</button><button class="danger" data-a="del">🗑</button></div>`).join("")}
     <hr><h3>Archivio varianti</h3>${variants.filter(v=>v.arch).map(arowHtml).join("")||'<p class="muted">Nessuna variante archiviata.</p>'}
-    <hr><h3>Nuova variante</h3>
-    <div class="row"><input type="color" id="nc" value="${DEFAULT_VARIANT_COLOR}"><input id="nn" placeholder="Nome">
-    <label class="chk"><input type="checkbox" id="nall" checked>aggiungi a tutti gli spiritelli</label><button id="nadd">Crea</button></div>
-    <div class="row"><label class="chk"><input type="checkbox" id="nna">non disponibile</label><span class="muted">rilascio (vuoto = a tempo indeterminato):</span><input type="date" id="nrel" disabled></div>`);
-  $("#nna").onchange = () => { $("#nrel").disabled = !$("#nna").checked; };
+    <hr><p class="muted">Per creare una nuova variante usa Collezioni → ✎ Modifica sulla collezione interessata.</p>`);
   // Riordino a tasti. Cambia solo l'ordine della lista globale (config/variants): le chiavi delle varianti restano uguali,
   // quindi gli stati salvati dagli utenti (idSpiritello__chiaveVariante) e le varianti di ogni spiritello non vengono toccati.
   let curKeys = variants.map(v=>v.key);   // ultimo ordine inviato al database
@@ -364,14 +360,6 @@ function dlgVariants(){
       const key=l[i].key, nm=l[i].name; l.splice(i,1); await saveVariants(l); logEv(`Eliminata variante «${nm}»`);
       const b=writeBatch(db); sprites.filter(s=>(s.variants||[]).includes(key)).forEach(s=>b.update(doc(db,"sprites",s.id),{variants:s.variants.filter(x=>x!==key)})); await b.commit(); d.close();
     }
-  };
-  $("#nadd").onclick = async () => {
-    const name=$("#nn").value.trim(), key=slug(name); if(!key) return toast("Nome mancante");
-    if(variants.some(v=>v.key===key)) return toast("Esiste già");
-    const nv={key,name,color:$("#nc").value}; if($("#nna").checked){ nv.na=true; nv.rel=$("#nrel").value; }
-    await saveVariants([...variants,nv]); logEv(`Aggiunta nuova variante «${name}» (colore ${nv.color})`+(nv.na?` - non disponibile, rilascio ${fmtDate(nv.rel)||"a tempo indeterminato"}`:""));
-    if($("#nall").checked){ const b=writeBatch(db); sprites.forEach(s=>b.update(doc(db,"sprites",s.id),{variants:arrayUnion(key)})); await b.commit(); }
-    d.close(); toast("Variante creata");
   };
 }
  
@@ -606,6 +594,7 @@ function sprRow(sp){
   const vs = variants.filter(v=>(sp.variants||[]).includes(v.key)), rc = rarityColor(sp.rarity), got = vs.some(v=>stateOf(sp.id,v.key)>0);
   return `<div class="crow">${isAdmin?`<input type="checkbox" class="csel" data-s="${esc(sp.id)}"${selCol.has(sp.id)?" checked":""}>`:""}
     <div class="cwho">${sp.avatar?`<img class="av${got?"":" off"}" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av${got?"":" off"}"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`}<span>${esc(sp.name)}${inList(sp)?"<br><i>in lista</i>":""}</span></div>
+    ${isAdmin?`<button class="ghost" data-ca="spv" data-s="${esc(sp.id)}" title="Aggiungi o togli varianti a questo spiritello">🎨</button>`:""}
     <div class="cvs">${vs.map(v=>{ const n=stateOf(sp.id,v.key), L=lockInfo(sp,v);
       return `<div class="ccell ${L?"lock s0":"s"+n}" data-s="${esc(sp.id)}" data-v="${esc(v.key)}" title="${L?"Non disponibile ("+esc(relText(L.date))+")":STATES[n]}"><span class="cdot" style="background:${esc(v.color)}"></span><span class="vname" style="color:${esc(v.color)}">${esc(v.name)}</span></div>`; }).join("")}</div></div>`;
 }
@@ -615,7 +604,7 @@ function fillCollections(){
   const groups = [...collections].reverse().map(c=>({key:c.key,name:c.name,real:true,sp:sprites.filter(s=>s.col===c.key)}));   // dalla più recente
   const orph = sprites.filter(s=>!s.col || !known.has(s.col)); if(orph.length) groups.push({key:"_",name:"Senza collezione",real:false,sp:orph});
   $("#colbody").innerHTML = groups.map((g,gi)=>`<details data-c="${esc(g.key)}"${openCols.has(g.key)?" open":""}><summary>${esc(g.name)}${isCurCol(g.key)?" ★ attuale":""} <span class="muted">(${g.sp.length})</span></summary>
-    ${isAdmin&&g.real?`<div class="row ccon" data-c="${esc(g.key)}"><button class="ghost" data-ca="up" title="Più recente"${gi===0?" disabled":""}>▲</button><button class="ghost" data-ca="down" title="Più vecchia"${groups[gi+1]?.real?"":" disabled"}>▼</button><button class="ghost" data-ca="ren">✎ Rinomina</button><button class="danger" data-ca="del">🗑 Elimina</button></div>`:""}
+    ${isAdmin&&g.real?`<div class="row ccon" data-c="${esc(g.key)}"><button class="ghost" data-ca="up" title="Più recente"${gi===0?" disabled":""}>▲</button><button class="ghost" data-ca="down" title="Più vecchia"${groups[gi+1]?.real?"":" disabled"}>▼</button><button class="ghost" data-ca="edit">✎ Modifica</button><button class="danger" data-ca="del">🗑 Elimina</button></div>`:""}
     ${g.sp.map(sprRow).join("")||'<p class="muted" style="padding:0 12px">Nessuno spiritello.</p>'}</details>`).join("") || '<p class="muted">Nessuna collezione.</p>';
 }
 function dlgCollections(){
@@ -623,10 +612,12 @@ function dlgCollections(){
   if(isAdmin){ $("#cadd").onclick = addSelToList; $("#cassign").onclick = assignSel; $("#cimp").onclick = () => { $("#dlg").close(); dlgImport(true); }; }
   d.onclick = async e => {
     const a = e.target.dataset?.ca; if(!a) return;
+    if(a==="spv"){ $("#dlg").close(); return dlgSprVariants(e.target.dataset.s); }
     const key = e.target.closest(".ccon").dataset.c, i = collections.findIndex(c=>c.key===key); if(i<0) return;
     const l = [...collections];
     try{
       if(a==="up"||a==="down"){ const j = a==="up" ? i+1 : i-1; if(j<0||j>=l.length) return; [l[i],l[j]] = [l[j],l[i]]; await saveCols(l); }
+      if(a==="edit"){ $("#dlg").close(); return dlgEditCollection(key); }
       if(a==="ren"){
         const n = (prompt("Nuovo nome della collezione:", l[i].name)||"").trim(); if(!n || n===l[i].name) return;
         const ex = findCol(n); if(ex && ex.key!==key) return toast("Esiste già una collezione con questo nome");
@@ -730,5 +721,68 @@ function dlgSelDates(){
         logEv(`Date modificate per ${sel.map(s=>s.name).join(", ")}: ${txt.replace(/<[^>]+>/g,"").replace(/\n|<br>/g," - ")}`); d2.close(); toast("Date aggiornate");
       }catch(e){ $("#mok").disabled=false; toast("Errore: "+(e.code||e.message)); }
     };
+  };
+}
+
+// Modifica collezione (admin): rinomina e nuova variante per tutti gli spiritelli della collezione
+function dlgEditCollection(key){
+  const c = collections.find(x=>x.key===key); if(!c) return dlgCollections();
+  const sp = sprites.filter(x=>x.col===key);
+  const d = dlg(`<h3>Modifica collezione</h3>
+    <div class="row"><input id="ecn" value="${esc(c.name)}"><button id="ecren">Rinomina</button></div>
+    <hr><h3>Nuova variante</h3>
+    <p class="muted">Viene aggiunta a tutti i ${sp.length} spiritelli della collezione, anche a quelli già presenti in home. Se il nome è quello di una variante esistente, viene usata quella. Una variante nuova, se nessuno spiritello della collezione è in home, va nell'archivio varianti.</p>
+    <div class="row"><input type="color" id="enc" value="${DEFAULT_VARIANT_COLOR}"><input id="enn" list="evl" placeholder="Nome variante"><datalist id="evl">${variants.map(v=>`<option value="${esc(v.name)}">`).join("")}</datalist><button id="enadd">Aggiungi a tutta la collezione</button></div>
+    <div class="row"><label class="chk"><input type="checkbox" id="enna">non disponibile</label><span class="muted">rilascio (vuoto = a tempo indeterminato):</span><input type="date" id="enrel" disabled></div>`, "Indietro");
+  $("#dclose").onclick = () => { d.close(); dlgCollections(); };
+  $("#enna").onchange = () => { $("#enrel").disabled = !$("#enna").checked; };
+  $("#ecren").onclick = async () => {
+    const n = $("#ecn").value.trim(); if(!n) return toast("Nome mancante");
+    if(n===c.name) return toast("Il nome è invariato");
+    const ex = findCol(n); if(ex && ex.key!==key) return toast("Esiste già una collezione con questo nome");
+    try{ await saveCols(collections.map(x=>x.key===key?{...x,name:n}:x)); logEv(`Collezione «${c.name}» rinominata in «${n}»`); d.close(); dlgCollections(); toast("Collezione rinominata"); }
+    catch(e){ toast("Errore: "+(e.code||e.message)); }
+  };
+  $("#enadd").onclick = async () => {
+    const name = $("#enn").value.trim(), vk = slug(name); if(!vk) return toast("Nome mancante");
+    if(!sp.length) return toast("La collezione non ha spiritelli");
+    $("#enadd").disabled = true;
+    try{
+      const ex = variants.find(v=>v.key===vk);
+      if(!ex){
+        const nv = {key:vk,name,color:$("#enc").value};
+        if($("#enna").checked){ nv.na=true; nv.rel=$("#enrel").value; }
+        if(!sp.some(inList)) nv.arch=true;
+        await saveVariants([...variants,nv]);
+        logEv(`Creata variante «${name}» (colore ${nv.color})${nv.arch?" nell'archivio varianti":""}`+(nv.na?` - non disponibile, rilascio ${fmtDate(nv.rel)||"a tempo indeterminato"}`:""));
+      }
+      const todo = sp.filter(x=>!(x.variants||[]).includes(vk));
+      if(todo.length){ const b=writeBatch(db); todo.forEach(x=>b.update(doc(db,"sprites",x.id),{variants:arrayUnion(vk)})); await b.commit(); }
+      logEv(`Variante «${ex?.name||name}» aggiunta a ${todo.length} spiritelli della collezione «${c.name}»`);
+      d.close(); dlgCollections(); toast(ex?.arch ? "Aggiunta: la variante è archiviata, ripristinala da Varianti per vederla in home" : `Variante aggiunta a ${todo.length} spiritelli`);
+    }catch(e){ $("#enadd").disabled=false; toast("Errore: "+(e.code||e.message)); }
+  };
+}
+// Varianti di un singolo spiritello (admin, da Collezioni): lo spiritello è lo stesso documento della home
+function dlgSprVariants(id){
+  const sp = sprites.find(x=>x.id===id); if(!sp) return dlgCollections();
+  const d = dlg(`<h3>Varianti di «${esc(sp.name)}»</h3>
+    <p class="muted">Spunta le varianti che questo spiritello deve avere. La modifica vale anche in home, se lo spiritello è in lista.</p>
+    <div>${variants.map(v=>`<label class="chk"><input type="checkbox" data-vc value="${esc(v.key)}" ${(sp.variants||[]).includes(v.key)?"checked":""}><span style="color:${esc(v.color)}">${esc(v.name)}</span>${v.arch?' <small class="muted">(archiviata)</small>':""}</label>`).join("")||"Nessuna variante esistente"}</div>
+    <div class="row"><button id="svsave">Salva</button></div>`, "Indietro");
+  $("#dclose").onclick = () => { d.close(); dlgCollections(); };
+  $("#svsave").onclick = async () => {
+    const vs = [...d.querySelectorAll("input[data-vc]:checked")].map(x=>x.value), old = sp.variants||[];
+    const add = vs.filter(k=>!old.includes(k)), rem = old.filter(k=>!vs.includes(k));
+    if(!add.length && !rem.length){ d.close(); return dlgCollections(); }
+    try{
+      const patch = {variants:vs};
+      if(sp.vrel) patch.vrel = Object.fromEntries(Object.entries(sp.vrel).filter(([k])=>vs.includes(k)));
+      await updateDoc(doc(db,"sprites",id), patch);
+      const vn = k => variants.find(v=>v.key===k)?.name||k, ch = [];
+      if(add.length) ch.push("varianti aggiunte: "+add.map(vn).join(", "));
+      if(rem.length) ch.push("varianti eliminate: "+rem.map(vn).join(", "));
+      logEv(`Spiritello «${sp.name}» modificato: `+ch.join("; ")); d.close(); dlgCollections(); toast("Varianti aggiornate");
+    }catch(e){ toast("Errore: "+(e.code||e.message)); }
   };
 }
