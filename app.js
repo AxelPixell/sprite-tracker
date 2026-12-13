@@ -63,6 +63,9 @@ const rarityBg = c => c ? `linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,${
 const depAt = sp => sp.until ? new Date(sp.until+"T15:00:00") : null;
 function inList(sp){ const started = sp.from ? todayStr() >= sp.from : !sp.arch, d = depAt(sp); return started && (!d || new Date() < d); }
 const leaving = sp => { const d = depAt(sp); return !!d && inList(sp) && d - new Date() <= 7*864e5; };
+// Ritorno imminente: spiritello archiviato programmato per tornare (data di aggiunta futura) entro 7 giorni: in home compare bloccato, come anteprima
+const retSoon = sp => !!sp.from && todayStr() < sp.from && new Date(sp.from+"T00:00:00") - new Date() <= 7*864e5;
+const lockOf = (sp,v) => retSoon(sp) ? {date:sp.from} : lockInfo(sp,v);
 const colName = k => collections.find(c=>c.key===k)?.name || "";
 const findCol = n => collections.find(c => c.key===slug(n) || norm(c.name)===norm(n));
 const saveCols = list => setDoc(doc(db,"config","collections"),{list});   // ordine salvato: dalla più vecchia alla più recente
@@ -135,7 +138,7 @@ const stateOf = (sid,vk) => (me.states||{})[sid+"__"+vk] || 0;
 // Filtri: Tutti = tutto; Solo disponibili = senza i non disponibili; Solo posseduti = senza i non disponibili; Solo mancanti = include i non disponibili
 function showCell(sp,v){
   if(!user||filter==="all"||pinned.has(sp.id+"__"+v.key)) return true;
-  const n=stateOf(sp.id,v.key), L=lockInfo(sp,v);
+  const n=stateOf(sp.id,v.key), L=lockOf(sp,v);
   if(filter==="avail") return !L;
   if(filter==="owned") return n>0 && !L;
   return n===0;
@@ -176,23 +179,26 @@ function render(){
   if(isAdmin && selectMode) tb += `<div class="selbar"><span class="selcount">${selArch.size} selezionati</span><button class="sel" data-act="selAll">Seleziona tutti</button><button class="sel" data-act="selArch">📦 Archivia selezionati</button><button class="sel" data-act="selDates">🗓 Modifica data rilascio/partenza</button><button class="sel" data-act="selNone">Deseleziona tutti</button><button class="sel" data-act="selStop">Smetti di selezionare</button></div>`;
   $("#toolbar").innerHTML = tb; if($("#flt")) $("#flt").value = filter; $("#srt").value = sortKey;
   const vmap = Object.fromEntries(variants.map(v=>[v.key,v]));
-  const list = sortedSprites().filter(inList).map(sp => {
+  let retHead = false;   // intestazione "ritorni in arrivo" mostrata una sola volta
+  const retHeadHtml = sp => retSoon(sp) && !retHead ? (retHead=true, '<div class="retbar">↩ Spiritelli di ritorno in arrivo entro una settimana</div>') : "";
+  const srt = sortedSprites();
+  const list = [...srt.filter(inList), ...srt.filter(retSoon)].map(sp => {
     const allv = variants.filter(v=>(sp.variants||[]).includes(v.key) && !v.arch);
-    const allLocked = allv.length>0 && allv.every(v=>lockInfo(sp,v));   // riga tutta non disponibile: viene oscurata
+    const allLocked = allv.length>0 && allv.every(v=>lockOf(sp,v));   // riga tutta non disponibile: viene oscurata
     const vs = allv.filter(v=>showCell(sp,v));
     if(user && filter!=="all" && !vs.length) return "";
     const cells = vs.map(v => {
       const n = stateOf(sp.id,v.key);
       const who = Object.values(friends).filter(f=>((f.states||{})[sp.id+"__"+v.key]||0)>0).map(f=>esc(f.name)).join(", ");
-      const L = lockInfo(sp,v);
+      const L = lockOf(sp,v);
       return `<div class="cell ${L?"s0 lock":"s"+n}" data-s="${esc(sp.id)}" data-v="${esc(v.key)}" title="${L?"Non disponibile ("+esc(relText(L.date))+")":STATES[n]}">
         <div class="tile"><span class="dot"></span><span class="vname" style="color:${esc(v.color)}">${esc(v.name)}</span></div>
         <div class="fr${L?" rel":""}">${L?"🗓 "+esc(relText(L.date)):who}</div></div>`;
     }).join("");
-    return `<article class="sprite${allLocked?" dim":""}"><div class="bar">
-      ${isAdmin&&selectMode?`<input type="checkbox" class="asel" data-s="${esc(sp.id)}"${selArch.has(sp.id)?" checked":""} title="Seleziona">`:""}${(rc=>sp.avatar?`<img class="av" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`)(rarityColor(sp.rarity))}
-      <h2>${esc(sp.name)}${leaving(sp)?` <small class="leave">⏳ parte il ${esc(fmtDate(sp.until))} alle 15:00</small>`:""}${spLocked(sp)?` <small>🔒 ${esc(sp.rel?"rilascio "+fmtDate(sp.rel):"rilascio da definire")}</small>`:""}</h2>
-      ${isAdmin?`<button class="ghost" data-act="editSprite" data-s="${esc(sp.id)}">✎</button><button class="danger" data-act="delSprite" data-s="${esc(sp.id)}">🗑</button>`:""}
+    return retHeadHtml(sp) + `<article class="sprite${allLocked?" dim":""}${retSoon(sp)?" retrow":""}"><div class="bar">
+      ${isAdmin&&selectMode&&!retSoon(sp)?`<input type="checkbox" class="asel" data-s="${esc(sp.id)}"${selArch.has(sp.id)?" checked":""} title="Seleziona">`:""}${(rc=>sp.avatar?`<img class="av" src="${esc(sp.avatar)}" alt="" loading="lazy"${rc?` style="background:${esc(rarityBg(rc))}"`:""}>`:`<div class="av"${rc?` style="background:${esc(rarityBg(rc))}"`:""}></div>`)(rarityColor(sp.rarity))}
+      <h2>${esc(sp.name)}${retSoon(sp)?` <small class="ret">↩ Ritorno · dal ${esc(fmtDate(sp.from))}</small>`:""}${leaving(sp)?` <small class="leave">⏳ parte il ${esc(fmtDate(sp.until))} alle 15:00</small>`:""}${spLocked(sp)?` <small>🔒 ${esc(sp.rel?"rilascio "+fmtDate(sp.rel):"rilascio da definire")}</small>`:""}</h2>
+      ${isAdmin?`<button class="ghost" data-act="editSprite" data-s="${esc(sp.id)}">✎</button>${retSoon(sp)?"":`<button class="danger" data-act="delSprite" data-s="${esc(sp.id)}">🗑</button>`}`:""}
       </div><div class="cells">${cells||'<span class="muted">Nessuna variante</span>'}</div></article>`;
   }).join("");
   const nL = sprites.filter(leaving).length, banner = nL ? `<div class="leavebar">⏳ ${nL} spiritell${nL===1?"o":"i"} in partenza a breve</div>` : "";
@@ -207,7 +213,7 @@ function render(){
 
 // Ricalcola la lista ogni 30 s solo se cambia qualcosa (partenza alle 15:00, nuovi "in partenza")
 let lastSig = "";
-setInterval(() => { const g = sprites.filter(inList).map(x=>x.id).join()+"|"+sprites.filter(leaving).length; if(g!==lastSig){ lastSig=g; render(); } }, 30000);
+setInterval(() => { const g = sprites.filter(inList).map(x=>x.id).join()+"|"+sprites.filter(leaving).length+"|"+sprites.filter(retSoon).length; if(g!==lastSig){ lastSig=g; render(); } }, 30000);
 
 /* ---------- Eventi ---------- */
 document.addEventListener("change", e => {
@@ -647,11 +653,13 @@ function addSelToList(){
     const from=$("#afrom").value, until=$("#auntil").value;
     if(from && until && until<from) return toast("La data di partenza è prima di quella di aggiunta");
     if(until && new Date(until+"T15:00:00") <= new Date()) return toast("La data di partenza è già passata");
+    const rk = new Set(variants.filter(v=>v.arch && sel.some(s=>(s.variants||[]).includes(v.key))).map(v=>v.key));
     d.close();
     const d2 = dlg(`<h3>Riepilogo</h3><p>Verranno aggiunti alla lista attuale <b>${sel.length}</b> spiritelli:</p>
       <div class="scroll">${sel.map(s=>`${esc(s.name)} <span class="muted">(${esc(colName(s.col)||"senza collezione")})</span>`).join("<br>")}</div>
       <p>Aggiunta: <b>${from?esc(fmtDate(from)):"subito"}</b><br>Partenza: <b>${until?esc(fmtDate(until))+" alle 15:00":"nessuna"}</b></p>
       <p class="muted">Alla partenza usciranno dalla lista attuale e resteranno nella loro collezione.</p>
+      ${rk.size?`<p class="muted">Verranno ripristinate dall'archivio varianti: ${[...rk].map(k=>esc(variants.find(v=>v.key===k)?.name||k)).join(", ")}.</p>`:""}
       <div class="row"><button id="aok">Conferma</button></div>`, "Indietro");
     $("#dclose").onclick = () => { d2.close(); addSelToList(); };
     $("#aok").onclick = async () => {
@@ -659,6 +667,7 @@ function addSelToList(){
       try{
         const b=writeBatch(db); sel.forEach(s=>b.update(doc(db,"sprites",s.id), from ? {arch:true,from,until} : {arch:false,from:"",until}));
         await b.commit(); selCol.clear();
+        if(rk.size) await saveVariants(variants.map(v=>{ if(!rk.has(v.key)) return v; const {arch,...r}=v; return r; }));
         logEv(`Aggiunti alla lista attuale dall'archivio: ${sel.map(s=>s.name).join(", ")} (aggiunta ${fmtDate(from)||"subito"}, partenza ${until?fmtDate(until)+" ore 15:00":"nessuna"})`);
         d2.close(); toast("Spiritelli aggiunti alla lista attuale");
       }catch(e){ $("#aok").disabled=false; toast("Errore: "+(e.code||e.message)); }
